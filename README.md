@@ -2,6 +2,9 @@
 
 Milestone-based escrow and payment settlement protocol on **Cardano** (`Aiken` on-chain + `MeshJS` off-chain + `@contracts-library/meshjs` `Settings` governance), verified on **Cardano Preprod**.
 
+- **Live dApp Console:** [https://milestone.quantumpaychain.org](https://milestone.quantumpaychain.org)
+- **Video Demo (YouTube):** [https://youtu.be/P0rg7YZcXD0](https://youtu.be/P0rg7YZcXD0)
+
 ## Why Milestone Vault
 
 Traditional freelance, vendor, and B2B project payments suffer from upfront trust risk, manual dispute bottlenecks, and lack of programmable fee/deadline enforcement. Milestone Vault enables milestone-scoped escrow on Cardano with:
@@ -28,6 +31,8 @@ milestone-vault/
 │       └── milestone_vault.ak
 ├── off-chain/                  # TypeScript + MeshJS client, CLI, & tests
 │   └── src/
+├── web/                        # Milestone Vault dApp UI
+│   └── index.html
 ├── spec/                       # Protocol specifications (milestone_vault.md)
 ├── blueprint/                  # Compiled CIP-57 Plutus blueprint (plutus.json)
 ├── devnet/                     # Local Yaci DevKit integration setup
@@ -48,5 +53,5 @@ cd off-chain
 npx tsx src/cli.ts status
 npx tsx src/cli.ts create <milestone-label> <lovelace>
 npx tsx src/cli.ts redeem <create-tx-hash>
-Protocol Specification
-See spec/milestone_vault.md and PITCH.md.
+Protocol Specification & Pitch
+See spec/milestone_vault.md, PITCH.md, and the demo video at https://youtu.be/P0rg7YZcXD0.
