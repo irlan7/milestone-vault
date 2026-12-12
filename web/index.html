@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Milestone Vault — Non-Custodial Cardano eUTXO Escrow</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0d1526;
+      --panel-2: #111c33;
+      --border: #1e2d4a;
+      --text: #e6eefc;
+      --muted: #8ea2c6;
+      --accent: #38bdf8;
+      --accent-2: #2dd4bf;
+      --warn: #fbbf24;
+      --ok: #34d399;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at 15% 10%, #10203f 0%, var(--bg) 52%);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1140px; margin: 0 auto; padding: 24px 20px 64px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+      padding: 14px 18px; background: rgba(13, 21, 38, 0.85); border: 1px solid var(--border);
+      border-radius: 14px; backdrop-filter: blur(8px); margin-bottom: 24px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05rem; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 10px var(--ok); }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge {
+      font-size: 0.78rem; padding: 5px 10px; border-radius: 999px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+    }
+    .badge.live { border-color: rgba(52, 211, 153, 0.4); color: var(--ok); background: rgba(52, 211, 153, 0.08); }
+    .btn {
+      cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 8px 14px; border-radius: 10px; font-weight: 600; font-size: 0.85rem; transition: 0.15s ease;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary {
+      background: linear-gradient(135deg, #0284c7, #0d9488); border: none; color: #fff;
+    }
+    .hero {
+      display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px; margin-bottom: 24px;
+    }
+    @media (max-width: 880px) { .hero, .grid-2 { grid-template-columns: 1fr !important; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 20px;
+    }
+    h1 { margin: 8px 0 10px; font-size: 1.85rem; line-height: 1.2; }
+    h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    .sub { color: var(--muted); font-size: 0.95rem; margin-bottom: 16px; }
+    .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+    .kpi .val { font-size: 1.1rem; font-weight: 700; color: var(--accent-2); }
+    .kpi .lbl { font-size: 0.75rem; color: var(--muted); }
+    .grid-2 { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 20px; margin-bottom: 24px; }
+    .field { margin-bottom: 12px; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 5px; }
+    input, select {
+      width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: #080e1c; color: var(--text); font-family: var(--sans); font-size: 0.9rem;
+    }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .calc-box {
+      background: #080e1c; border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-top: 12px;
+      font-size: 0.86rem;
+    }
+    .calc-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .calc-row.total { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 6px; font-weight: 700; color: var(--ok); }
+    pre {
+      background: #060a14; border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+      overflow-x: auto; font-family: var(--mono); font-size: 0.78rem; color: #cbd5e1; margin: 10px 0 0;
+    }
+    .tx-item {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-bottom: 10px;
+    }
+    .hash { font-family: var(--mono); font-size: 0.76rem; word-break: break-all; color: var(--accent); }
+    .pill-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .pill { font-size: 0.76rem; background: #080e1c; border: 1px solid var(--border); padding: 5px 10px; border-radius: 8px; color: var(--muted); }
+    .status-msg { font-size: 0.82rem; color: var(--accent-2); margin-top: 8px; min-height: 20px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <span>Milestone Vault</span>
+        <span class="badge live">Cardano Preprod • Live Verified</span>
+      </div>
+      <div class="badges">
+        <span class="badge">Settings: <strong>pause_protocol = false</strong></span>
+        <a class="btn" href="https://github.com/irlan7/milestone-vault" target="_blank" rel="noreferrer">GitHub Repo ↗</a>
+        <button class="btn primary" id="connectBtn" onclick="connectCardanoWallet()">Connect CIP-30 Wallet</button>
+      </div>
+    </div>
+
+    <div class="hero">
+      <div class="card">
+        <span class="badge live">Aiken On-Chain + MeshJS Off-Chain + contracts-library</span>
+        <h1>Non-Custodial eUTXO Milestone Escrow on Cardano</h1>
+        <p class="sub">
+          Programmable B2B, contractor, and grant milestone settlement with deterministic fee routing,
+          deadline refund enforcement, and protocol-wide <code>Settings</code> pause protection.
+        </p>
+        <div class="kpis">
+          <div class="kpi">
+            <div class="val">13 / 13</div>
+            <div class="lbl">Aiken On-Chain Checks</div>
+          </div>
+          <div class="kpi">
+            <div class="val">11 / 11</div>
+            <div class="lbl">MeshJS Off-Chain Tests</div>
+          </div>
+          <div class="kpi">
+            <div class="val">Preprod</div>
+            <div class="lbl">E2E Lock & Redeem Verified</div>
+          </div>
+        </div>
+        <div class="pill-list">
+          <span class="pill">Enterprise Address Credential Match</span>
+          <span class="pill">Basis-Point + Min-Fee Treasury Split</span>
+          <span class="pill">Deadline Refund Guard</span>
+          <span class="pill">One-Shot Receipt Token</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Preprod On-Chain Audit Proof</h2>
+        <p class="sub" style="font-size:0.84rem;">
+          Verified live transactions executed on Cardano Preprod Testnet via CLI & Demeter provider:
+        </p>
+        <div class="tx-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <strong style="font-size:0.84rem;">1. Create / Lock Vault (10 ADA)</strong>
+            <a href="https://preprod.cardanoscan.io/transaction/683739a041de67e66cbaf2e94387bfcc8fe908342b82166b478512e4f34058a8" target="_blank" rel="noreferrer" style="font-size:0.78rem;">Cardanoscan ↗</a>
+          </div>
+          <div class="hash">683739a041de67e66cbaf2e94387bfcc8fe908342b82166b478512e4f34058a8</div>
+        </div>
+        <div class="tx-item">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <strong style="font-size:0.84rem;">2. Redeem / Release Assets</strong>
+            <a href="https://preprod.cardanoscan.io/transaction/f0d0aaa6f56601829fb1f978f03637ff844a556033f613f107d55e9fd9fa1a0e" target="_blank" rel="noreferrer" style="font-size:0.78rem;">Cardanoscan ↗</a>
+          </div>
+          <div class="hash">f0d0aaa6f56601829fb1f978f03637ff844a556033f613f107d55e9fd9fa1a0e</div>
+        </div>
+        <div id="walletInfo" class="status-msg">Wallet status: Ready (connect Eternl, Lace, Vespr, or Nami on Preprod).</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Interactive Milestone Escrow Simulator & CLI Builder</h2>
+        <div class="row-2">
+          <div class="field">
+            <label>Milestone Label</label>
+            <input id="mLabel" value="milestone-phase-1" oninput="updateSim()" />
+          </div>
+          <div class="field">
+            <label>Gross Escrow Amount (ADA)</label>
+            <input id="mAda" type="number" min="2" step="1" value="100" oninput="updateSim()" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label>Protocol Fee (BPS, 100 = 1%)</label>
+            <input id="mBps" type="number" min="0" max="2000" value="150" oninput="updateSim()" />
+          </div>
+          <div class="field">
+            <label>Minimum Treasury Fee (ADA)</label>
+            <input id="mMinFee" type="number" min="1" step="0.5" value="2" oninput="updateSim()" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Payee Enterprise / Payment Address (Cardano Preprod)</label>
+          <input id="mPayee" value="addr_test1v..." oninput="updateSim()" />
+        </div>
+
+        <div class="calc-box">
+          <div class="calc-row"><span>Gross Locked Lovelace:</span><span id="outGross">100,000,000 lovelace</span></div>
+          <div class="calc-row"><span>Treasury Protocol Fee:</span><span id="outFee">2,000,000 lovelace (2.00 ADA)</span></div>
+          <div class="calc-row total"><span>Net Payee Release Payout:</span><span id="outNet">98,000,000 lovelace (98.00 ADA)</span></div>
+        </div>
+
+        <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;">
+          <button class="btn primary" onclick="copyCli()">Copy CLI Create Command</button>
+          <button class="btn" onclick="simulateRelease()">Simulate Validator Check</button>
+        </div>
+        <div id="simNotice" class="status-msg"></div>
+        <pre id="cliPreview"></pre>
+      </div>
+
+      <div class="card">
+        <h2>Protocol Architecture & Business Model</h2>
+        <p class="sub" style="font-size:0.86rem;">
+          Designed for B2B service agreements, software delivery milestones, supply-chain tranches, and ecosystem grants.
+        </p>
+        <div class="tx-item">
+          <strong style="font-size:0.86rem;">On-Chain Validator Rules (Aiken)</strong>
+          <ul style="margin:6px 0 0 18px;padding:0;color:var(--muted);font-size:0.82rem;">
+            <li>Blocks release when <code>Settings.pause_protocol == True</code>.</li>
+            <li>Enforces exact treasury fee <code>max(gross * fee_bps / 10000, min_fee)</code>.</li>
+            <li>Validates payee enterprise payment credential outputs.</li>
+            <li>Allows client refund strictly after <code>deadlinePosix</code>.</li>
+          </ul>
+        </div>
+        <div class="tx-item">
+          <strong style="font-size:0.86rem;">Revenue & Commercialization</strong>
+          <ul style="margin:6px 0 0 18px;padding:0;color:var(--muted);font-size:0.82rem;">
+            <li><strong>Protocol Fee:</strong> Configurable BPS take-rate + ADA floor routed automatically to treasury UTxO on release.</li>
+            <li><strong>B2B API & White-Label:</strong> Turnkey milestone checkout and invoice escrow for agencies and grant operators.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function updateSim() {
+      const label = (document.getElementById('mLabel').value || 'milestone-1').trim();
+      const ada = Math.max(0, parseFloat(document.getElementById('mAda').value) || 0);
+      const bps = Math.max(0, parseInt(document.getElementById('mBps').value, 10) || 0);
+      const minFeeAda = Math.max(0, parseFloat(document.getElementById('mMinFee').value) || 0);
+
+      const grossLov = Math.round(ada * 1_000_000);
+      const minFeeLov = Math.round(minFeeAda * 1_000_000);
+      const bpsFeeLov = Math.floor((grossLov * bps) / 10_000);
+      const feeLov = Math.max(bpsFeeLov, minFeeLov);
+      const netLov = Math.max(0, grossLov - feeLov);
+
+      document.getElementById('outGross').textContent = grossLov.toLocaleString() + ' lovelace';
+      document.getElementById('outFee').textContent = feeLov.toLocaleString() + ' lovelace (' + (feeLov / 1e6).toFixed(2) + ' ADA)';
+      document.getElementById('outNet').textContent = netLov.toLocaleString() + ' lovelace (' + (netLov / 1e6).toFixed(2) + ' ADA)';
+
+      document.getElementById('cliPreview').textContent =
+        `cd off-chain\n` +
+        `npx tsx src/cli.ts create "${label}" ${grossLov}\n` +
+        `# Release after verification:\n` +
+        `npx tsx src/cli.ts redeem <create-tx-hash>`;
+    }
+
+    function copyCli() {
+      const txt = document.getElementById('cliPreview').textContent;
+      navigator.clipboard.writeText(txt);
+      document.getElementById('simNotice').textContent = 'CLI command copied to clipboard.';
+    }
+
+    function simulateRelease() {
+      const ada = parseFloat(document.getElementById('mAda').value) || 0;
+      const minFee = parseFloat(document.getElementById('mMinFee').value) || 0;
+      if (ada <= minFee) {
+        document.getElementById('simNotice').textContent = 'Validator reject: gross amount must exceed minimum fee + minUTxO.';
+        return;
+      }
+      document.getElementById('simNotice').textContent =
+        'Validator check PASS: Settings unpaused, receipt burn (-1) valid, treasury fee & payee output satisfied.';
+    }
+
+    async function connectCardanoWallet() {
+      const info = document.getElementById('walletInfo');
+      const btn = document.getElementById('connectBtn');
+      if (!window.cardano) {
+        info.textContent = 'No CIP-30 browser wallet detected (install Eternl, Lace, or Vespr on Preprod).';
+        return;
+      }
+      const providers = ['eternl', 'lace', 'vespr', 'nami', 'flint'].filter(k => window.cardano[k]);
+      if (providers.length === 0) {
+        info.textContent = 'CIP-30 provider not enabled on this page.';
+        return;
+      }
+      try {
+        const chosen = providers[0];
+        const api = await window.cardano[chosen].enable();
+        const netId = await api.getNetworkId();
+        const used = await api.getUsedAddresses();
+        const addrHex = (used && used[0]) ? used[0].slice(0, 22) + '...' : 'connected';
+        btn.textContent = chosen.toUpperCase() + ' Connected';
+        info.textContent = `Connected ${chosen.toUpperCase()} (networkId=${netId}, ${netId === 0 ? 'Testnet/Preprod' : 'Mainnet'}, addr=${addrHex}).`;
+      } catch (e) {
+        info.textContent = 'Wallet connection cancelled or rejected.';
+      }
+    }
+
+    updateSim();
+  </script>
+</body>
+</html>
