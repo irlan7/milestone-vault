@@ -15,6 +15,8 @@ import {
   output,
   outputReference,
   referenceInput,
+  guard,
+  validity,
   resolveScriptHash,
   spend,
   stringToHex,
@@ -342,6 +344,317 @@ export class GiftCardContract {
    * output carrying an inline datum (the one locked at the redeem address).
    */
   getGiftCardUtxo = async (txHash: string): Promise<UTxO | undefined> => {
+    const utxos = await this.provider.fetchUTxOs(txHash);
+    return utxos.find((u) => u.output.plutusData !== undefined);
+  };
+}
+
+// ---------------------- MILESTONE VAULT (B2B ESCROW) -----------------------
+// ------------------------------------------------------------------------------
+
+export type MilestoneVaultValidators = {
+  /** Compiled code of the one-shot `vault_receipt` minting policy. */
+  vaultReceipt: string;
+  /** Compiled code of the `vault_escrow` spending validator. */
+  vaultEscrow: string;
+};
+
+export type MilestoneTerms = {
+  /** 28-byte hex payment pubKeyHash of the client/depositor. */
+  clientPkh: string;
+  /** 28-byte hex payment pubKeyHash of the contractor/payee. */
+  payeePkh: string;
+  /** 28-byte hex payment pubKeyHash of the protocol fee treasury. */
+  treasuryPkh: string;
+  /** Basis points fee (0..1000, e.g., 75 = 0.75%). */
+  feeBps: number;
+  /** Minimum ADA fee in lovelace on ADA release. */
+  minFeeLovelace: bigint;
+  /** Earliest POSIX timestamp (ms) eligible for client refund. */
+  deadlinePosix: number;
+};
+
+export type MilestoneVaultScripts = {
+  vaultReceiptScript: string;
+  policyId: string;
+  vaultEscrowScript: string;
+  vaultAddress: string;
+  unit: string;
+};
+
+export type MilestoneFeeBreakdown = {
+  grossLovelace: bigint;
+  feeLovelace: bigint;
+  netPayeeLovelace: bigint;
+  effectiveFeeBps: number;
+};
+
+export function getVaultValidators(blueprint: Blueprint): MilestoneVaultValidators {
+  return {
+    vaultReceipt: findValidator(blueprint, "vault_receipt.mint"),
+    vaultEscrow: findValidator(blueprint, "vault_escrow.spend"),
+  };
+}
+
+export function getBundledVaultValidators(): MilestoneVaultValidators {
+  if (bundledBlueprint === null) {
+    throw new Error(
+      "No blueprint was bundled into this build. Build the on-chain component first, then run off-chain `just build`.",
+    );
+  }
+  return getVaultValidators(bundledBlueprint);
+}
+
+/**
+ * Compute protocol settlement fee (matching on-chain `compute_fee_lovelace`).
+ */
+export function calculateMilestoneFee(
+  grossLovelace: bigint,
+  feeBps: number,
+  minFeeLovelace: bigint,
+): MilestoneFeeBreakdown {
+  if (feeBps < 0 || feeBps > 1000) {
+    throw new Error("feeBps must be between 0 and 1000 (0% - 10%)");
+  }
+  const bpsFee = (grossLovelace * BigInt(feeBps)) / 10000n;
+  const feeLovelace = bpsFee > minFeeLovelace ? bpsFee : minFeeLovelace;
+  const boundedFee = feeLovelace > grossLovelace ? grossLovelace : feeLovelace;
+  const netPayeeLovelace = grossLovelace - boundedFee;
+  const effectiveFeeBps =
+    grossLovelace > 0n ? Number((boundedFee * 10000n) / grossLovelace) : 0;
+
+  return {
+    grossLovelace,
+    feeLovelace: boundedFee,
+    netPayeeLovelace,
+    effectiveFeeBps,
+  };
+}
+
+/** Encode `MilestoneDatum` constructor `Constr(0, [...])` matching Aiken. */
+export function encodeMilestoneDatum(terms: MilestoneTerms) {
+  return mConStr0([
+    terms.clientPkh,
+    terms.payeePkh,
+    terms.treasuryPkh,
+    terms.feeBps,
+    terms.minFeeLovelace,
+    terms.deadlinePosix,
+  ]);
+}
+
+export class MilestoneVaultContract {
+  private readonly provider: GiftCardProvider;
+  private readonly wallet: TxWallet;
+  private readonly settings: SettingsRef;
+  private readonly builder: TxBuilder;
+  private readonly vaultReceiptCompiledCode: string;
+  private readonly vaultEscrowCompiledCode: string;
+
+  constructor(input: GiftCardContractInput) {
+    this.provider = input.provider;
+    this.wallet = input.wallet;
+    this.settings = input.settings;
+    this.builder = new TxBuilder({ network: input.network, provider: input.provider });
+    const validators = getBundledVaultValidators();
+    this.vaultReceiptCompiledCode = validators.vaultReceipt;
+    this.vaultEscrowCompiledCode = validators.vaultEscrow;
+  }
+
+  private receiptCbor(tokenNameHex: string, utxoTxHash: string, utxoTxId: number): string {
+    return applyParamsToScript(
+      this.vaultReceiptCompiledCode,
+      [builtinByteString(tokenNameHex), outputReference(utxoTxHash, utxoTxId)],
+      "JSON",
+    );
+  }
+
+  private escrowCbor(tokenNameHex: string, policyId: string): string {
+    return applyParamsToScript(this.vaultEscrowCompiledCode, [
+      tokenNameHex,
+      policyId,
+      this.settings.policyId,
+      this.settings.tokenName,
+    ]);
+  }
+
+  getVaultScripts(milestoneLabel: string, seedUtxo: SeedUtxo): MilestoneVaultScripts {
+    const tokenNameHex = stringToHex(milestoneLabel);
+    const vaultReceiptScript = this.receiptCbor(
+      tokenNameHex,
+      seedUtxo.txHash,
+      seedUtxo.outputIndex,
+    );
+    const policyId = resolveScriptHash(vaultReceiptScript, LANGUAGE_VERSION);
+    const vaultEscrowScript = this.escrowCbor(tokenNameHex, policyId);
+
+    return {
+      vaultReceiptScript,
+      policyId,
+      vaultEscrowScript,
+      vaultAddress: this.builder.scriptAddress({
+        code: vaultEscrowScript,
+        version: LANGUAGE_VERSION,
+      }),
+      unit: policyId + tokenNameHex,
+    };
+  }
+
+  lockMilestone = async (
+    milestoneLabel: string,
+    vaultValue: GiftValue,
+    terms: MilestoneTerms,
+  ): Promise<BuiltTx> => {
+    const { utxos } = await this.builder.readPayer(this.wallet);
+    const seed = utxos[0];
+    if (seed === undefined) throw new Error("No UTxOs found in wallet");
+
+    const tokenNameHex = stringToHex(milestoneLabel);
+    const { vaultReceiptScript, vaultAddress, unit } = this.getVaultScripts(
+      milestoneLabel,
+      seed,
+    );
+
+    return this.builder.build(
+      [
+        spend.pubKey({ utxo: seed, label: "seed" }),
+        mint.plutus({
+          script: { code: vaultReceiptScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr0([]) },
+          assets: { [tokenNameHex]: 1n },
+        }),
+        output({
+          address: vaultAddress,
+          value: { ...vaultValue, [unit]: 1n },
+          datum: {
+            type: "inline",
+            data: encodeMilestoneDatum(terms),
+          },
+          label: "milestoneVault",
+        }),
+      ],
+      { payer: this.wallet },
+    );
+  };
+
+  releaseMilestone = async (
+    vaultUtxo: UTxO,
+    seedUtxo: SeedUtxo,
+    milestoneLabel: string,
+    terms: MilestoneTerms,
+    payeeAddress: string,
+    treasuryAddress: string,
+    signerPkh: string,
+  ): Promise<BuiltTx> => {
+    const settingsUtxo = await findSettingsUtxo(this.provider, this.settings);
+    if (settingsUtxo === undefined) {
+      throw new Error(
+        `Settings UTxO not found at ${this.settings.address}. Launch it first.`,
+      );
+    }
+
+    const grossLovelace = BigInt(
+      vaultUtxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0",
+    );
+    const { feeLovelace, netPayeeLovelace } = calculateMilestoneFee(
+      grossLovelace,
+      terms.feeBps,
+      terms.minFeeLovelace,
+    );
+
+    const tokenNameHex = stringToHex(milestoneLabel);
+    const vaultReceiptScript = this.receiptCbor(
+      tokenNameHex,
+      seedUtxo.txHash,
+      seedUtxo.outputIndex,
+    );
+    const policyId = resolveScriptHash(vaultReceiptScript, LANGUAGE_VERSION);
+    const vaultEscrowScript = this.escrowCbor(tokenNameHex, policyId);
+
+    return this.builder.build(
+      [
+        spend.plutus({
+          utxo: vaultUtxo,
+          script: { code: vaultEscrowScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr0([]) },
+          label: "milestoneVault",
+        }),
+        mint.plutus({
+          script: { code: vaultReceiptScript, version: LANGUAGE_VERSION },
+          redeemer: { data: mConStr1([]) },
+          assets: { [tokenNameHex]: -1n },
+        }),
+        referenceInput({ utxo: settingsUtxo, label: "settings" }),
+        guard.pubKey({ keyHash: signerPkh }),
+        output({
+          address: treasuryAddress,
+          value: { lovelace: feeLovelace },
+        }),
+        output({
+          address: payeeAddress,
+          value: { lovelace: netPayeeLovelace },
+        }),
+      ],
+      {
+        payer: this.wallet,
+      },
+    );
+  };
+
+  refundMilestone = async (
+    vaultUtxo: UTxO,
+    seedUtxo: SeedUtxo,
+    milestoneLabel: string,
+    clientAddress: string,
+    clientPkh: string,
+    invalidBeforeSlot?: number,
+  ): Promise<BuiltTx> => {
+    const settingsUtxo = await findSettingsUtxo(this.provider, this.settings);
+    if (settingsUtxo === undefined) {
+      throw new Error(
+        `Settings UTxO not found at ${this.settings.address}. Launch it first.`,
+      );
+    }
+
+    const grossLovelace = BigInt(
+      vaultUtxo.output.amount.find((a) => a.unit === "lovelace")?.quantity ?? "0",
+    );
+    const tokenNameHex = stringToHex(milestoneLabel);
+    const vaultReceiptScript = this.receiptCbor(
+      tokenNameHex,
+      seedUtxo.txHash,
+      seedUtxo.outputIndex,
+    );
+    const policyId = resolveScriptHash(vaultReceiptScript, LANGUAGE_VERSION);
+    const vaultEscrowScript = this.escrowCbor(tokenNameHex, policyId);
+
+    const refundParts = [
+      spend.plutus({
+        utxo: vaultUtxo,
+        script: { code: vaultEscrowScript, version: LANGUAGE_VERSION },
+        redeemer: { data: mConStr1([]) },
+        label: "milestoneVault",
+      }),
+      mint.plutus({
+        script: { code: vaultReceiptScript, version: LANGUAGE_VERSION },
+        redeemer: { data: mConStr1([]) },
+        assets: { [tokenNameHex]: -1n },
+      }),
+      referenceInput({ utxo: settingsUtxo, label: "settings" }),
+      guard.pubKey({ keyHash: clientPkh }),
+      ...(invalidBeforeSlot !== undefined ? [validity({ invalidBefore: invalidBeforeSlot })] : []),
+      output({
+        address: clientAddress,
+        value: { lovelace: grossLovelace },
+      }),
+    ];
+
+    return this.builder.build(refundParts, {
+      payer: this.wallet,
+    });
+  };
+
+  getVaultUtxo = async (txHash: string): Promise<UTxO | undefined> => {
     const utxos = await this.provider.fetchUTxOs(txHash);
     return utxos.find((u) => u.output.plutusData !== undefined);
   };

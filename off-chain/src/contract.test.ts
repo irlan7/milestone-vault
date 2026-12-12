@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   getBundledValidators,
+  calculateMilestoneFee,
+  MilestoneVaultContract,
   GiftCardContract,
   hasBundledBlueprint,
   type SettingsRef,
@@ -69,5 +71,30 @@ describe("GiftCard off-chain", () => {
     // Same mint policy, different redeem script: the settings are a parameter.
     expect(b.policyId).toBe(a.policyId);
     expect(b.redeemAddress).not.toBe(a.redeemAddress);
+  });
+});
+
+describe("MilestoneVault off-chain", () => {
+  it("calculates protocol settlement fee with minFee floor and bps cap", () => {
+    const small = calculateMilestoneFee(20_000_000n, 75, 500_000n);
+    expect(small.feeLovelace).toBe(500_000n);
+    expect(small.netPayeeLovelace).toBe(19_500_000n);
+
+    const large = calculateMilestoneFee(100_000_000n, 75, 500_000n);
+    expect(large.feeLovelace).toBe(750_000n);
+    expect(large.netPayeeLovelace).toBe(99_250_000n);
+  });
+
+  it.runIf(bundled)("derives vault script address and policy id from bundled blueprint", () => {
+    const contract = new MilestoneVaultContract({
+      provider: undefined as never,
+      wallet: undefined as never,
+      network: "preview",
+      settings: settingsRef(0),
+    });
+    const scripts = contract.getVaultScripts("phase-1", SEED_UTXO);
+    expect(scripts.policyId).toMatch(/^[0-9a-f]{56}$/);
+    expect(scripts.vaultAddress.startsWith("addr_test")).toBe(true);
+    expect(scripts.unit).toBe(scripts.policyId + "70686173652d31");
   });
 });
